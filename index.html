@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>P2P Pak Express</title>
+ <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="claude:search" content="P2P (Person to Person) Pak Express, a demo logistics marketplace for Pakistan in Roman Urdu. Senders post a shipment between cities, transporters or courier companies offer a price, and the sender accepts a deal and tracks delivery. Data stays in this browser.">
 <style>
 :root{color-scheme:light;--bg:#f6f5f5;--card:#fff;--ink:#151515;--mut:#5f5a5a;--brand:#c4161c;--on:#fff;--hi:#e0242a;--line:#ddd6d6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -143,4 +146,9 @@ for(const b of document.querySelectorAll('#nav button'))b.onclick=()=>{mode=b.da
 $('#out').onclick=()=>signOut(auth);
 onAuthStateChanged(auth,u=>{user=u;mode='c';draw()});
 </script>
+ <script>
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+ </script>
 </body></html>
