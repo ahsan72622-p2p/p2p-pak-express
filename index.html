@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>P2P Pak Express</title>
- <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#000000">
-<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="claude:search" content="P2P (Person to Person) Pak Express, a demo logistics marketplace for Pakistan in Roman Urdu. Senders post a shipment between cities, transporters or courier companies offer a price, and the sender accepts a deal and tracks delivery. Data stays in this browser.">
 <style>
 :root{color-scheme:light;--bg:#f6f5f5;--card:#fff;--ink:#151515;--mut:#5f5a5a;--brand:#c4161c;--on:#fff;--hi:#e0242a;--line:#ddd6d6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -53,6 +50,7 @@ a{color:var(--brand);font-weight:600}
 <label>Kahan tak (shehar) <select name="to"></select></label>
 <label>Saman <input name="item" required placeholder="Maslan: kapray ke 5 carton"></label>
 <label>Wazan (kg) <input name="kg" type="number" min="1" required></label>
+<label>Kis din bhejna hai <input name="date" type="date" required></label>
 <button class="main">Booking post karein</button>
 </form>
 <form id="rf" hidden>
@@ -70,19 +68,22 @@ a{color:var(--brand);font-weight:600}
 
 <button class="main">Company register karein</button>
 </form>
+<button id="ref" type="button">🔄 Naye offers check karein</button>
 <section id="list"></section>
 <button id="out" hidden>Logout</button>
 </main>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {getFirestore,doc,collection,getDoc,getDocs,setDoc,updateDoc,query,where,writeBatch} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getFirestore,doc,collection,getDoc,getDocs,setDoc,updateDoc,query,where,writeBatch,increment,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 const app=initializeApp({apiKey:"AIzaSyAHnfSpcrtBrkjiSV7kndwQid8dHQ96390",authDomain:"p2p-pak-express.firebaseapp.com",projectId:"p2p-pak-express",storageBucket:"p2p-pak-express.firebasestorage.app",messagingSenderId:"897852451625",appId:"1:897852451625:web:56bdb5438d4884e64aa538"});
 const auth=getAuth(app),db=getFirestore(app);
 const $=s=>document.querySelector(s),f=$('#f'),rf=$('#rf'),lf=$('#lf'),L=$('#list');
 const cities=['Karachi','Lahore','Islamabad','Rawalpindi','Faisalabad','Multan','Peshawar','Quetta','Hyderabad','Sukkur','Sialkot','Gujranwala','Gwadar','Abbottabad','Gilgit','Muzaffarabad'];
 for(const s of [f.from,f.to,rf.ccity])cities.forEach(c=>s.add(new Option(c)));
 f.to.value='Lahore';
+f.date.min=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+const FEE=0; // abhi muft. Fee lagani ho to 10 karein (rules mein bhi)
 const steps=['Deal pakki','Saman utha liya','Raste mein','Pahunch gaya'];
 let user=null,mode='c',run=0,loc=null;
 const say=t=>$('#msg').textContent=t;
@@ -94,8 +95,8 @@ function btn(p,text,fn){const b=el('button',text,p);b.type='button';b.className=
 const coDoc=async id=>(await getDoc(doc(db,'companies',id))).data();
 function coInfo(p,c){el('h3',c.cname,p);info(p,[['Owner',c.oname],['NTN',c.cntn],['Office',c.caddr+', '+c.ccity],['Branches',c.cbr],['Service',c.csrv],['Gadiyan',c.cveh]]);call(p,'Company phone',c.cphone);if(c.lat){const a=el('a','Map par office dekhein',p);a.href='https://www.google.com/maps?q='+c.lat+','+c.lon;a.target='_blank';a.rel='noopener'}}
 async function draw(){
- const id=++run;L.textContent='';
- lf.hidden=!!user;$('#nav').hidden=$('#out').hidden=!user;
+ const id=++run;L.textContent='';subs.forEach(u=>u());subs=[];if(!user)stopShare();
+ lf.hidden=!!user;$('#nav').hidden=$('#out').hidden=$('#ref').hidden=!user;
  f.hidden=!user||mode!=='c';rf.hidden=!user||mode!=='r';
  for(const b of document.querySelectorAll('#nav button'))b.setAttribute('aria-pressed',b.dataset.m===mode);
  if(!user)return;
@@ -107,48 +108,77 @@ async function draw(){
   else{
    const qs=mode==='c'?[where('owner','==',uid)]:[where('companyId','==',null),where('companyId','==',uid)];
    const list=(await Promise.all(qs.map(q=>getDocs(query(B,q))))).flatMap(s=>s.docs).sort((a,b)=>b.data().at-a.data().at);
+   if(mode==='t'&&FEE){const bal=(await getDoc(doc(db,'wallets',uid))).data()?.balance||0;el('p','Aap ka balance: Rs '+bal+'. Har pakki deal par Rs 10 katenge.',box);if(bal<10)el('p','Offer bhejne ke liye balance jama karein. App ke malik ko yeh ID aur raseed bhejein: '+uid,box)}
    if(!list.length)el('p','Abhi koi booking nahi.',box);
    for(const s of list){
     const d=s.data(),a=el('article','',box);
-    el('h3',d.from+' se '+d.to,a);el('p',d.item+', '+d.kg+' kg',a);
+    el('h3',d.from+' se '+d.to,a);el('p',d.item+', '+d.kg+' kg',a);if(d.date)el('p','Bhejne ki tareekh: '+d.date.split('-').reverse().join('-'),a);
     if(mode==='c'||d.companyId===uid){
      const p=(await getDoc(doc(s.ref,'private','details'))).data();
      if(p){info(a,[['Bhejne wala',p.sname],['CNIC',p.scnic],['Uthane ka pata',p.pfrom],['Wasool karne wala',p.rname],['Pahunchane ka pata',p.pto]]);call(a,'Bhejne wala',p.sphone);call(a,'Wasool karne wala',p.rphone)}
     }
     if(d.companyId){
      el('p','Rs '+d.price+'. Status: '+steps[d.step],a);
+     const dref=doc(s.ref,'private','driver'),drv=(await getDoc(dref)).data();
+     if(drv)driverShow(a,drv);else if(mode==='c')el('p','Company ne abhi driver ki detail nahi bheji. Is ke baghair saman na dein.',a);
+     if(mode==='t'&&d.step===0)driverForm(a,dref);
      if(mode==='c'){const c=await coDoc(d.companyId);if(c)coInfo(a,c)}
-     else if(d.step<3)btn(a,'Agla status: '+steps[d.step+1],()=>updateDoc(s.ref,{step:d.step+1}));
+     
+     const next=()=>updateDoc(s.ref,{step:d.step+1});
+     if(mode==='c'){if(drv&&d.step===0){btn(a,'🔴 Saman utha liya gaya',next)}if(d.step<3)liveLoc(a,doc(s.ref,'private','location'))}
+     else if(d.step<3){
+      if(d.step===0)el('p','Bhejne wala “Saman utha liya” dabaye ga.',a);
+      else btn(a,d.step===1?'Aap ka saman raste mein hai':'Saman pahunch gaya',next);
+      if(sharing===s.id)btn(a,'Location band karein',async()=>stopShare());
+      else btn(a,'📍 Driver: location on karein',()=>startShare(doc(s.ref,'private','location'),s.id));
+     }else if(sharing===s.id)stopShare();
     }else if(mode==='c'){
      const offers=(await getDocs(collection(s.ref,'offers'))).docs;
      if(!offers.length)el('p','Offers ka intezar hai.',a);
-     for(const o of offers){const c=await coDoc(o.id),x=el('article','',a);if(c)coInfo(x,c);el('p','Rate: Rs '+o.data().price,x);btn(x,'Yeh offer qabool karein',()=>updateDoc(s.ref,{companyId:o.id,price:o.data().price}))}
+     if(offers.length)el('p','🔔 '+offers.length+' offer aaye hain',a);
+     for(const o of offers){const q=o.data().counter;const c=await coDoc(o.id),x=el('article','',a);if(c)coInfo(x,c);el('p','Rate: Rs '+o.data().price,x);if(q)el('p','Aap ne Rs '+q+' ki peshkash ki. Company ke jawab ka intezar.',x);const n=el('input','',x);n.type='number';n.min=1;n.placeholder='Aap kitna denge (Rs)';btn(x,'Kam kiraya bhejein',async()=>{if(!(n.value>0))throw Error('Raqam likhein');await updateDoc(o.ref,{counter:Number(n.value)})});
+      btn(x,'Yeh offer qabool karein',async()=>{if(!FEE)return updateDoc(s.ref,{companyId:o.id,price:o.data().price});const w=writeBatch(db);w.update(s.ref,{companyId:o.id,price:o.data().price});w.update(doc(db,'wallets',o.id),{balance:increment(-10),last:s.id});try{await w.commit()}catch(e){throw Error('Yeh company abhi deal nahi le sakti. Doosri offer chunein.')}})}
     }else{
      const mine=(await getDoc(doc(s.ref,'offers',uid))).data();
-     if(mine)el('p','Aap ka offer: Rs '+mine.price,a);
-     else{const i=el('input','',a);i.type='number';i.min=1;i.placeholder='Rate (Rs)';btn(a,'Offer bhejein',async()=>{if(!(i.value>0))throw Error('Rate likhein');await setDoc(doc(s.ref,'offers',uid),{price:Number(i.value)})})}
+     const ref=doc(s.ref,'offers',uid);
+     if(mine){el('p','Aap ka rate: Rs '+mine.price,a);if(mine.counter){el('p','🔔 Customer Rs '+mine.counter+' dena chahta hai',a);btn(a,'Rs '+mine.counter+' manzoor',()=>setDoc(ref,{price:mine.counter}))}}
+     const i=el('input','',a);i.type='number';i.min=1;i.placeholder=mine?'Naya rate (Rs)':'Rate (Rs)';btn(a,mine?'Naya rate bhejein':'Offer bhejein',async()=>{if(!(i.value>0))throw Error('Rate likhein');await setDoc(ref,{price:Number(i.value)})})
     }
    }
   }
  }catch(e){say('Data nahi aaya: '+(e.code||e.message))}
  if(id===run)L.replaceChildren(box);
 }
+async function shrink(file){const im=await createImageBitmap(file),k=Math.min(1,640/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.7)}
+function field(p,label,type){const l=el('label',label,p),i=document.createElement('input');i.type=type;if(type==='file')i.accept='image/*';l.append(i);return i}
+function driverForm(a,ref){
+ const n=field(a,'Driver ka naam','text'),ph=field(a,'Driver ka phone','tel'),no=field(a,'Gadi ka number','text'),pp=field(a,'Number plate ki tasveer','file'),dp=field(a,'Driver ki tasveer','file');
+ btn(a,'Driver aur gadi ki detail bhejein',async()=>{
+  if(!n.value.trim()||!/^03[0-9]{9}$/.test(ph.value.trim())||!no.value.trim()||!pp.files[0]||!dp.files[0])throw Error('Sab khane aur dono tasveerein zaroori hain, phone 03001234567 jaisa');
+  await setDoc(ref,{name:n.value.trim(),phone:ph.value.trim(),plate:no.value.trim(),platePic:await shrink(pp.files[0]),driverPic:await shrink(dp.files[0])})});
+}
+function driverShow(a,v){
+ el('h3','Driver aur gadi',a);info(a,[['Driver',v.name],['Gadi number',v.plate]]);call(a,'Driver ko call',v.phone);
+ for(const [t,src] of [['Driver',v.driverPic],['Number plate',v.platePic]]){el('p',t+':',a);const im=el('img','',a);im.src=src;im.alt=t;im.style.maxWidth='100%'}
+ el('p','Saman dene se pehle driver ka chehra aur number plate tasveer se milayein.',a);
+}
+let watch=null,sharing=null,lock=null,sent=0,subs=[];
+function stopShare(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=sharing=null;if(lock){lock.release();lock=null}}
+async function startShare(ref,id){stopShare();sharing=id;sent=0;try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+ watch=navigator.geolocation.watchPosition(async p=>{if(Date.now()-sent<30000)return;sent=Date.now();try{await setDoc(ref,{lat:p.coords.latitude,lon:p.coords.longitude,at:sent});say('Location bheji gayi: '+new Date(sent).toLocaleTimeString())}catch(e){say('Location nahi gayi: '+e.code)}},()=>{say('Location nahi mili. Phone ki location on karke ijazat dein.');stopShare();draw()},{enableHighAccuracy:true})}
+function liveLoc(a,ref){const box=el('div','',a);subs.push(onSnapshot(ref,x=>{box.textContent='';const v=x.data();if(!v){el('p','Driver ne abhi location on nahi ki.',box);return}el('p','📍 Aakhri location: '+new Date(v.at).toLocaleString(),box);const l=el('a','Map par driver dekhein',box);l.href='https://www.google.com/maps?q='+v.lat+','+v.lon;l.target='_blank';l.rel='noopener'},()=>{}))}
 const val=(form,keys)=>Object.fromEntries(keys.map(k=>[k,form[k].value.trim()]));
 lf.onsubmit=async e=>{e.preventDefault();const make=e.submitter.value==='new';try{await(make?createUserWithEmailAndPassword:signInWithEmailAndPassword)(auth,lf.email.value,lf.pass.value);say('')}catch(x){say('Login nahi hua: '+x.code)}};
 f.onsubmit=e=>{e.preventDefault();if(f.from.value===f.to.value)return say('Do alag shehar chunein.');act(async()=>{
  const r=doc(collection(db,'bookings')),b=writeBatch(db);
- b.set(r,{owner:user.uid,...val(f,['from','to','item','kg']),companyId:null,price:0,step:0,at:Date.now()});
+ b.set(r,{owner:user.uid,...val(f,['from','to','item','kg','date']),companyId:null,price:0,step:0,at:Date.now()});
  b.set(doc(r,'private','details'),val(f,['sname','sphone','scnic','pfrom','rname','rphone','pto']));
  await b.commit();f.reset();f.to.value='Lahore'})};
 rf.onsubmit=e=>{e.preventDefault();act(async()=>{await setDoc(doc(db,'companies',user.uid),{...val(rf,['cname','oname','cphone','cntn','caddr','ccity','cbr','csrv','cveh']),...loc})})};
 $('#gps').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{loc={lat:p.coords.latitude,lon:p.coords.longitude};say('Location lag gayi.')},()=>say('Location nahi mili.'));
 for(const b of document.querySelectorAll('#nav button'))b.onclick=()=>{mode=b.dataset.m;say('');draw()};
+$('#ref').onclick=()=>draw();
 $('#out').onclick=()=>signOut(auth);
 onAuthStateChanged(auth,u=>{user=u;mode='c';draw()});
 </script>
- <script>
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js');
-}
- </script>
 </body></html>
